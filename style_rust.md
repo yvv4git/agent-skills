@@ -39,7 +39,7 @@ fn main() {
 ## Comments
 
 - Comments explain the concept being demonstrated, not obvious syntax.
-- Every demo/example must answer two questions in comments (briefly): "какую проблему решает?" and "зачем так сделано/что будет без этого?".
+- Comment order in demos/examples (required): **сначала определение** (`X - это ...`, что это за конструкция/тип), **потом проблема** (какую боль/неопределённость решает), затем решение/зачем так сделано (что будет без этого).
 - Prefer showing the problem and the solution in the same example (e.g. manual `match` vs `unwrap_or`, move problem vs borrow/clone) when it stays small.
 - For Rust-specific behavior, explain the key semantics briefly:
   - ownership move / copy / `clone()`
