@@ -71,6 +71,11 @@ Full examples/intuition: `style_go.detail.md` (load on demand).
   → `signal.NotifyContext`) and travels as the FIRST parameter down through
   every layer to the leaf that needs it; a callee never invents its own root
   context. Tests are the only place `context.Background()` may appear
+- **STRICT: a context is NEVER a struct field and NEVER a constructor
+  argument.** The Application and every other entity receive `ctx` only as
+  the FIRST parameter of `Run`, `Debug`, `Analyse` or another entry method;
+  the constructor has no `ctx`. Storing it on a struct couples every method
+  to a lifecycle the caller cannot see and hides the cancellation source.
 - Cleanup that must survive cancellation (route teardown, device close after
   SIGINT) derives from the entry context at the CALL SITE with
   `context.WithoutCancel(ctx)` - it keeps the values, drops the deadline -
@@ -155,6 +160,11 @@ Full examples/intuition: `style_go.detail.md` (load on demand).
 
 - `New` + struct name; `NewXFromConfig(cfg)` from config;
   `NewWithLogLevel(level)` for factories
+- **STRICT: an entity is created only by its constructor.** The struct literal
+  is written only inside `New`/`NewX` (or the private `newX`); everywhere else
+  call the constructor. A raw `&Application{...}` in the composition root, a
+  command or another builder is a defect: it bypasses defaults, options and
+  validation.
 - Options pattern when constructor has 3+ args or will grow:
   required → ctor args, optional → `...Option`;
   options in same package; adaptors re-export:
@@ -311,6 +321,13 @@ Full examples/intuition: `style_go.detail.md` (load on demand).
   Combined with the no-duplication rule below: the shared body is written once
   and the variant is selected by binding its own field/method, never by a
   magic argument and never by copying the body
+- **STRICT: never store a mode-selected behaviour in the orchestrator field.**
+  Assigning a method value or function chosen by a mode to a struct field
+  (`a.start = a.startByMode(mode)`) hides the choice in state, duplicates the
+  mode and forces the reader to chase every assignment. Select the method
+  locally in the method that runs it, or bind the variant in a dedicated
+  entity with its own methods - never as a field of the struct that
+  orchestrates the run.
 - **No unused receiver.** Drop the receiver name instead of writing `_`:
   ```go
   // OK
@@ -773,8 +790,9 @@ pkg/                    public shareable code
   no helper sub-applications. The Application is a single struct; its
   bootstrap, wiring, orchestration and helpers are methods on that struct.
   Adding a second struct for the same command is a defect.
-- The only extra type per Application is its input `<Command>Options`
-  (parsed flags and config path). Options carry data, never behaviour.
+- **The only extra types per Application are its input `<Command>Options`
+  and the internal `dependencies` / `services` holders.** They carry data
+  and ready dependencies, never behaviour variants.
 - The Application is composition and orchestration, NOT a usecase: business
   rules and decisions stay in `internal/core`. The Application only selects
   dependencies from config, injects them, calls the usecase and renders the
@@ -782,33 +800,58 @@ pkg/                    public shareable code
 - Applications are independent: one Application never imports or calls
   another. Shared logic goes to `internal/core` or `pkg`, never to a shared
   Application helper.
-- **Constructor**: `New<Command>Application(parent context.Context,
+- **The package is organised in three fixed layers, in this order:**
+  1. `dependencies.go`: a `dependencies` struct with every external client
+     and adaptor - logger, DB, broker, S3, metrics, repositories. ONE method
+     `newDependencies()` creates them in order and returns `*dependencies`.
+  2. `services.go`: a `services` struct with the usecases and core entities -
+     browser managers, stealth, geo, crawler, profiler. ONE method
+     `newServices(deps)` injects the ready deps and returns `*services`.
+  3. `Run` / `Debug` / `Analyse`: only orchestration. They collect the
+     services as one task slice, start them through a single `errgroup` loop
+     and contain no wiring.
+- **STRICT: all infrastructure is created in `newDependencies` only.** No
+  other method may create a logger, pool, broker, S3 client or metrics
+  manager, and Postgres gets no early `setupPool` of its own. If the method
+  cannot be kept small, split it into private setup steps on `dependencies`
+  that `newDependencies` calls in order - never into separate bootstrap
+  methods on the Application.
+- `dependencies` and `services` are internal data holders, not
+  sub-applications: they may only carry ready clients/usecases and a
+  `Close` method. They never parse config, never select a mode and never
+  start tasks.
+- **Constructor**: `New<Command>Application(path string,
   opts <Command>Options) (*<Command>Application, error)` (without the error
-  only when initialization cannot fail). It receives parsed arguments, never
-  `*cobra.Command`.
-- The constructor performs the whole bootstrap in order:
-  1. load the app config through `internal/config/[app]`;
-  2. create the signal-aware context (`signal.NotifyContext`);
-  3. create the logger and infra clients through `internal/infra`;
-  4. create adaptors and inject the ready clients into them;
-  5. create core/usecases and inject the adaptors/ports into them;
-  6. store the ready usecase on the Application.
-- **`Run() error`** is the only entry method. It calls the stored
-  usecase/core entity and prints the result; it contains no wiring.
-- **`Shutdown()`** provides graceful shutdown and releases resources in
-  reverse creation order: cancel the signal context, close clients, sync the
-  logger. It must be safe after `Run` and on a constructor error path. `cmd`
-  always keeps exactly one `defer app.Shutdown()`.
+  only when initialization cannot fail). It receives parsed arguments and
+  NEVER `context.Context` or `*cobra.Command`. The constructor only loads
+  config and builds the struct; it creates no infra and no context.
+- **Bootstrap order is strict and lives in the entry method**: `Run(ctx)`,
+  `Debug(ctx, ...)` or `Analyse(ctx, ...)` receives the signal-aware context
+  as its FIRST argument, then calls `newDependencies(ctx)`, then
+  `newServices(deps)`, stores both on the Application and logs startup.
+  Nothing else is initialised on the side.
+- **`Run(ctx context.Context) error`** is the only entry method for a service
+  command. It resolves the mode, chooses the variant locally and starts the
+  task slice; it contains no wiring.
+- **No mode-selected field**: a method value or function chosen by a mode is
+  selected locally in `Run` or bound in a dedicated entity. Never assign it
+  to an `Application` field such as `a.start = a.startByMode(mode)`.
+- **`Shutdown()`** (or `Close()`) releases resources in reverse creation
+  order: `services.Close()`, then `deps.Close()` (clients, logger sync). The
+  signal context is cancelled by the entry point with `stop()`, never
+  by the Application. It must be safe after `Run` and after a failed
+  bootstrap. `cmd` always keeps exactly one `defer app.Shutdown()`.
 - **No leak on partial init**: if a later bootstrap step fails, release the
   resources already created before returning the error.
 - **Config conversion stays in the Application**: `config.ToDomain()` is
   called next to the usecase that consumes it, never inside `infra` or an
   adaptor.
-- **Naming and files**: one file per Application (`gen.go`, `setup.go`) in
-  `internal/application`, package `application`. A file contains the
-  Application struct, its Options, the constructor, `Run`, `Shutdown` and
-  the private methods of that Application. Do not create a package or a layer
-  per command.
+- **Naming and files**: one package per command, never a package or a layer
+  per command. The Application struct, its Options, the constructor, `Run`,
+  `Shutdown` and the private builders all live in that package, split by
+  responsibility (`application.go`, `dependencies.go`, `services.go`,
+  `crawler.go`, `browser.go`, ...). Every file contains methods of the same
+  Application; a new file is never a new entity.
 - If an Application grows, extract another method on the same Application;
   never a new entity. A new command gets a new Application, never a
   sub-application of an existing one.
@@ -816,13 +859,19 @@ pkg/                    public shareable code
 ### Entry point (`cmd/`)
 
 - **`main.go` is a dumb assembler**: root command + `Setup*` factories +
-  `Execute`; the only place with `os.Exit`. No config, no logger, no
-  Application bootstrap, no adaptor/usecase wiring, no business logic
+  signal-aware context + `ExecuteContext`; the only place with `os.Exit`. No
+  config, no logger, no Application bootstrap, no adaptor/usecase wiring, no
+  business logic
   ```go
+  ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
   rootCommand.PersistentFlags().StringP("config", "c", "config.toml", "Path to config file")
   rootCommand.AddCommand(commands.SetupCommandRun())
 
-  if err := rootCommand.Execute(); err != nil {
+  err := rootCommand.ExecuteContext(ctx)
+  stop()
+
+  if err != nil {
       os.Exit(1)
   }
   ```
@@ -882,8 +931,8 @@ pkg/                    public shareable code
   struct and no wiring in `cmd/`.
 - **The `run<Command>` handler has exactly THREE steps** in this order:
   1. parse flags into the typed struct (`flags.parse(cmd)`);
-  2. construct the Application from the parsed options;
-  3. `defer app.Shutdown()` and `return app.Run()`.
+  2. construct the Application from the parsed options (no `ctx` argument);
+  3. `defer app.Shutdown()` and `return app.Run(cmd.Context())`.
   Phases are separated by a blank line, no `// Phase 1` banners
   ```go
   func runGen(cmd *cobra.Command, _ []string) error {
@@ -897,7 +946,7 @@ pkg/                    public shareable code
           return fmt.Errorf("get config flag: %w", err)
       }
 
-      app, err := application.NewGenApplication(cmd.Context(), application.GenOptions{
+      app, err := application.NewGenApplication(application.GenOptions{
           ConfigPath: configPath,
           Visual:     flags.visual,
           Provider:   flags.provider,
@@ -907,7 +956,7 @@ pkg/                    public shareable code
       }
       defer app.Shutdown()
 
-      return app.Run()
+      return app.Run(cmd.Context())
   }
   ```
 - **No bootstrap in `cmd/`**: the handler never loads config, creates a
@@ -960,9 +1009,11 @@ pkg/                    public shareable code
   - the `xxxFlags` struct is the ONLY testable part of a command, so the parse
     method MUST have a unit test
 - **One-shot and long-running commands use the SAME pattern**: parse flags,
-  construct the Application, `defer app.Shutdown()`, `return app.Run()`.
+  construct the Application, `defer app.Shutdown()`, and call the entry method
+  with `cmd.Context()` (`Run(ctx)`, `Debug(ctx, ...)`, `Analyse(ctx, ...)`).
   A one-shot command does not reimplement the bootstrap and does not add a
-  `newX(app)` helper; the Application constructor is the single bootstrap.
+  `newX(app)` helper; the entry method is the single bootstrap, while the
+  constructor only loads config and builds the struct.
 - **Every `fmt.Errorf` in a command wraps with `%w`** - a static message with no
   cause is `errors.New`; dropping the cause (`fmt.Errorf("load backup")`)
   is a bug, not a style
@@ -1096,14 +1147,38 @@ packages:
 - **Alias the config package when its name collides** with a usecase of the
   same name (`calculatorConfig "…/internal/config/calculator"` next to
   `calculator "…/internal/usecases/calculator"`)
-- **`Validate()` is not called by `Load`**: loading stays a pure read, the
-  Application validates when it must report a bad value with its own context.
-  Validation methods use value receivers, otherwise ozzo's `Validatable`
-  detection never fires on a struct field
+- **`Validate()` is not called by `Load`**: loading stays a pure read. The
+  Application constructor calls `Config.Validate()` exactly once right after
+  loading (see the STRICT single-place rule below). Validation methods use
+  value receivers, otherwise ozzo's `Validatable` detection never fires on a
+  struct field
 - **Config validation only through `github.com/go-ozzo/ozzo-validation/v4`**:
   a `Validate` method is built with `validation.ValidateStruct` and built-in
   rules (`Required`, `Min`, `Max`, `Length`, `Match`, ...); a hand-written
   `if` ladder returning `errors.New` for config validation is forbidden
+- **STRICT, NO EXCEPTIONS: config validation happens in EXACTLY ONE place -
+  the application's `Config.Validate()`.** It is the single entry point for
+  every rule of the whole config and is called exactly once, in the Application
+  constructor right after `Load` (or at the very top of the single entry
+  method), and NOWHERE else.
+  - Never call `Validate()` (or any section validator) from a usecase, an
+    adaptor, a core entity, a `bootstrap`/`newDependencies`/`newServices` step,
+    a mode resolver, a command handler or any other method. Every layer below
+    the Application receives values that are already validated.
+  - A section/brick validator (`confRotator.validate`, `confNRD.validate`, ...)
+    is PRIVATE and is invoked only by `Config.Validate`. It is never exported,
+    so no other package can call it, and it never appears in
+    `internal/application`.
+  - `Config.Validate()` composes all section validators plus the cross-field
+    rules that span sections (e.g. `rotator.retention >= duplicate_ttl`), in the
+    same order as the configuration file layout (see Validation order above).
+  - If a value must be checked before use, that check is a validation rule and
+    belongs in `Config.Validate()`, not in a scattered runtime guard at the
+    call site. A `Validate()` call next to the code that consumes a field is a
+    defect and is rejected in review.
+  - A test covers `Config.Validate()` with a table: one valid config and one
+    failing case per rule. Section validators may have their own table tests,
+    but in production they are reachable only through `Config.Validate()`.
 - **`env-default:"…"`, not `default:"…"`** - that is the tag cleanenv honours;
   `default:` is silently ignored
 - Each app package carries a `config_test.go` that loads a temp TOML and
@@ -1331,18 +1406,21 @@ the findings that actually reach review, in the order they get reported:
 - [ ] no function/method over 30 lines, signature and blank lines included
 - [ ] no anonymous function, closure or func-typed field outside
       `group.Go(func() error {...})`
-- [ ] no `context.Background()`/`context.TODO()` in production code; cleanup
-      that outlives cancellation is `context.WithoutCancel(ctx)` at the call
-      site; no unused `ctx` parameter
+- [ ] no `context.Background()`/`context.TODO()` in production code; `ctx` is
+      never a struct field or a constructor argument, only the first parameter
+      of an entry method; cleanup that outlives cancellation is
+      `context.WithoutCancel(ctx)` at the call site; no unused `ctx` parameter
 - [ ] no magic number in production code; every literal is either a config
       field or a named `const` in the adaptor that owns the protocol limit
 - [ ] no constructor default for an operational value (`if options.X == 0`)
 - [ ] `cmd/`: the command file is a cobra shell + flags + one `run<Command>`
-      handler that constructs an Application, `defer Shutdown()` and calls
-      `Run`; no `common.go`, no `app` struct, no wiring, no private helpers
+      handler that constructs an Application (no `ctx` argument),
+      `defer Shutdown()` and calls `Run(cmd.Context())`; no `common.go`, no
+      `app` struct, no wiring, no private helpers
 - [ ] `internal/application`: one Application per command (`GenApplication`,
       `SetupApplication`), never split into sub-apps/builders; every
-      Application has `Run()` and `Shutdown()`
+      Application has `Run(ctx)`, `Debug(ctx, ...)`/`Analyse(ctx, ...)` and
+      `Shutdown()`
 - [ ] ≤4-arg signatures and calls on ONE line; 5+ args wrapped one per line
 - [ ] no bare scoping braces, no `else` after a return, no discarded errors
       (`_, _ =`, `_ = f()` outside exit-time cleanup)

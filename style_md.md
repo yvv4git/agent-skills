@@ -24,7 +24,7 @@ Rules based on `proxy-https` project conventions.
 - One sentence - one line: never wrap a sentence across lines and never join two sentences on one line
 - A sentence longer than 140 chars must be edited instead of wrapped
 - Fix such a sentence by rephrasing, by shortening, or by splitting it into two complete sentences
-- Every list item also stays on one line, with no hanging continuation lines
+- Every list item also stays on one line, with no hanging continuation lines, except a concept item (see Lists and concepts)
 - Tables are the only exception to the 140 chars limit, and they are excluded via `.markdownlint.json`
 - Code blocks are not an exception: their lines are limited to 140 chars too
 - Code blocks must have a language: ` ```bash `, ` ```toml `, ` ```text `
@@ -47,7 +47,7 @@ Wrong - two sentences joined on one line:
 First sentence. Second sentence on the same line.
 ```
 
-Wrong - a list item continued on the next line:
+Wrong - a single sentence wrapped inside a list item:
 
 ```text
 - **Blakley** - геометрия: точка и гиперплоскости, восстановление через
@@ -75,6 +75,33 @@ N participants create the key and none of them knows it.
 ```
 
 When in doubt about the limit, run `markdownlint` on the file: MD013 reports every line over 140 chars.
+
+## Lists and concepts
+
+- One concept is exactly one top-level `-` item.
+- Never spread one concept across several top-level `-` items.
+- Put the concept name and a short definition on the `-` line.
+- Put the decoding, details, and examples on indented lines under that same item.
+- Each continuation line is one complete sentence and stays under 140 chars.
+- Continuation lines must be indented, so they clearly belong to their parent item.
+- Do not use a nested list to split one concept; write plain indented sentences.
+- The rule "one sentence - one line" still holds for every continuation line.
+
+Right - one concept, several lines, one sentence per line:
+
+```text
+- `mean`: средний результат одной сделки, проценты от капитала перед сделкой.
+  `mean = 0.5` значит в среднем каждая сделка давала +0.5% капитала.
+  Это среднее по всем закрытым сделкам.
+```
+
+Wrong - one concept spread across several top-level items:
+
+```text
+- `mean`: средний результат одной сделки, проценты от капитала перед сделкой.
+- `mean = 0.5` значит в среднем каждая сделка давала +0.5% капитала.
+- Это среднее по всем закрытым сделкам.
+```
 
 ## Linting
 
@@ -107,7 +134,7 @@ A sentence is never broken across lines — this is the same rule as in Line len
 - Technical identifiers (`Page.close`, `objectId`) go in backticks and only after the plain-language explanation, never instead of it.
 - A "what was broken" item and its "what is fixed" item must be worded as a pair: same subject, same human name.
 - If several audiences read the doc, split them: plain-language sections first, code paths and tests in a trailing "for developers" section.
-- Every list item stays one line under 140 chars, split into a second list item instead of wrapping.
+- Every list item line stays under 140 chars; never wrap a sentence, use a new indented sentence or a new item.
 
 Wrong - the diff restated, no explanation of what the command does:
 
