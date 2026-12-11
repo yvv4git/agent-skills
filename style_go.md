@@ -155,6 +155,10 @@ Full examples/intuition: `style_go.detail.md` (load on demand).
   Exceptions: loop indices `i`, `j`, `k` in tight loops; `err` for errors.
 - Annotate non-obvious bool/enum args:
   `printInfo("foo", true /* isLocal */)` or named types
+- **STRICT: config validation.** No custom or ad-hoc config checks in
+  `cmd/`, `internal/application`, `internal/core`, adaptors, or other infra
+  layers. Config is either fully validated by a dedicated `Validate()` method
+  at the config package level, or not validated at all
 
 ### Constructors & options
 
@@ -929,6 +933,16 @@ pkg/                    public shareable code
   clients, adaptors, usecases, orchestration - lives in
   `internal/application/<command>.go`. There is no `common.go`, no `app`
   struct and no wiring in `cmd/`.
+- **STRICT: command entry-point packages contain NO tests.** `cmd/**/commands`
+  (for example `cmd/helpers/commands`, `cmd/crawler/commands`) is an entry
+  point: it holds only the cobra shell, the typed `<command>Flags` struct and
+  the thin `run<Command>` handler. A `_test.go` file in such a package is
+  FORBIDDEN - never add `geoip_test.go`, `pre_crawling_test.go`,
+  `usage_error_test.go` or any other test file under `cmd/`. A `run<Command>`
+  handler, a `Setup*Command` factory and flag parsing are not a place for
+  test-worthy logic: if something there needs a test, MOVE that logic into
+  `internal/application` or `pkg` and test it there. This rule overrides the
+  blanket "every function must be unit tested" requirement.
 - **The `run<Command>` handler has exactly THREE steps** in this order:
   1. parse flags into the typed struct (`flags.parse(cmd)`);
   2. construct the Application from the parsed options (no `ctx` argument);
@@ -1006,8 +1020,9 @@ pkg/                    public shareable code
   - the handler then only passes flags into `<Command>Options`
   - a command with NO own flags (only the persistent `--config`) skips the
     struct - there is nothing to parse
-  - the `xxxFlags` struct is the ONLY testable part of a command, so the parse
-    method MUST have a unit test
+  - a `xxxFlags.parse` method is NOT tested from inside `cmd/`; keep it a thin
+    convert/validate step and cover the real logic in the Application or `pkg`
+    (see the no-tests-in-command-entry-points rule)
 - **One-shot and long-running commands use the SAME pattern**: parse flags,
   construct the Application, `defer app.Shutdown()`, and call the entry method
   with `cmd.Context()` (`Run(ctx)`, `Debug(ctx, ...)`, `Analyse(ctx, ...)`).
@@ -1020,6 +1035,59 @@ pkg/                    public shareable code
 - **If the command handler outgrows 30 lines**, move conversion/validation
   into `<command>Flags.parse` or into Application Options; never create a
   `common.go`, an `app` struct or a wiring helper in `cmd/`.
+
+### CLI errors vs internal errors (STRICT)
+
+- **A CLI-usage error and an internal application error are reported
+  DIFFERENTLY. This distinction is mandatory.**
+  - a CLI-usage error (unknown flag, malformed flag value, failed
+    `<command>Flags.parse` validation) shows the error AND the command help -
+    `Usage`, `Examples`, `Flags` - so the human sees how to invoke the app;
+  - an internal application error (config/DB/network failure, `context
+    canceled`, an adaptor or usecase error) shows ONLY the error line. It MUST
+    NOT print `Usage`/`Examples`/`Flags`. Dumping the invocation help on a
+    runtime failure is noise and hides the real cause.
+- **NEVER leave cobra's default.** By default a non-nil `Execute()` error makes
+  cobra print `Usage` for EVERY failure, internal ones included. A plain
+  `SilenceUsage: true` is also wrong - it silences the help for genuine CLI
+  misuse. Classify the error instead:
+  - root command sets `SilenceUsage: true` + `SilenceErrors: true`;
+  - every CLI-validation error is wrapped in a dedicated `UsageError` (custom
+    type with `Error()`/`Unwrap()`, e.g. `NewUsageError(err)`), returned from the
+    `<command>Flags.parse` handling;
+  - `rootCommand.SetFlagErrorFunc` wraps flag-parse errors in the same
+    `UsageError`, so `--bad-flag` is treated as CLI misuse, not as internal;
+  - `main()` prints `Error: <err>`; then, ONLY when the error is a
+    `UsageError`, prints the target command's usage (`rootCommand.Find(args)` +
+    `cmd.Usage()`), never for any other error.
+  ```go
+  rootCommand := &cobra.Command{
+      Use:           "app",
+      SilenceUsage:  true,
+      SilenceErrors: true,
+  }
+  rootCommand.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+      return commands.NewUsageError(err)
+  })
+
+  if err := rootCommand.ExecuteContext(ctx); err != nil {
+      fmt.Fprintf(os.Stderr, "Error: %s\n", err)
+
+      if commands.IsUsageError(err) {
+          if cmd, _, findErr := rootCommand.Find(os.Args[1:]); findErr == nil && cmd != nil {
+              _ = cmd.Usage()
+          }
+      }
+
+      os.Exit(1)
+  }
+  ```
+  Wrapping the `SetFlagErrorFunc` callback is the ONE accepted anonymous-func
+  exception in `cmd/` - the hook takes a `func`, and it is the only place that
+  can turn a flag-parse error into a `UsageError`.
+- The same split applies off `cmd/`: a library/usecase/adaptor returns the raw
+  error; the decision "is this a usage error or an internal one" lives ONLY at
+  the entry point, never inside business logic.
 
 ### Domain-level configuration types
 
@@ -1190,6 +1258,9 @@ packages:
 - **Every helper, method and pure function MUST be covered by unit tests** -
   no new function ships without a test. Cover branches, not lines: empty
   input, malformed input, boundary values, error path
+  - exception: command entry-point packages (`cmd/**/commands`) - a `_test.go`
+    file there is FORBIDDEN (see Entry point (`cmd/`)); logic that needs
+    coverage lives in `internal/application` or `pkg`
   ```go
   func TestParseTime(t *testing.T) {
       tests := []struct{ name, give string; want time.Time; wantErr bool }{
@@ -1207,8 +1278,9 @@ packages:
   - Application constructors and orchestration (`New<X>Application`, `Run`)
     → test the pure part (Application Options mapping, usecase selection) and
     keep the infra part behind a constructor dependency or an interface
-  - command entry points and Application constructors that touch real infra →
-    not unit tested by design; ALL logic worth testing must live in an entity
+  - command entry points (`cmd/**/commands`) and Application constructors that
+    touch real infra → not unit tested by design, and a `_test.go` file in a
+    command package is FORBIDDEN; ALL logic worth testing must live in an entity
     method, an Application method or `pkg/utils`, never in the cobra handler
 - Coverage is checked per package, never with the full suite:
   `go test -cover ./internal/usecases/collector/... ./pkg/utils/`

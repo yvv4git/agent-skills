@@ -21,20 +21,24 @@ mod option;
 mod result;
 
 fn main() {
-    println!("--- Result ---");
-    result::demo();
+    println!("--- Result: parse ---");
+    result::demo_parse();
 
-    println!("--- Option ---");
-    option::demo();
+    println!("--- Result: propagate ---");
+    result::demo_propagate();
+
+    println!("--- Option: find ---");
+    option::demo_find();
 }
 ```
 
 ## Example module contract
 
-- Each example file exposes exactly one public entry function: `pub fn demo()`.
-- `demo()` runs the whole example and prints observable output.
+- Each example file exposes one public entry function per case: `pub fn demo_<topic>()`.
+- Do not keep one large `demo()` for multiple cases; split into focused demos by case/aspect.
+- Each `demo_<topic>()` runs one case and prints observable output.
 - Helper functions/types/enums stay in the same file and are private by default.
-- Do not put unrelated cases into one file; split by concept/case.
+- Do not put unrelated concepts into one file; split by concept. Within a concept, use separate `demo_<topic>()` functions for cases.
 
 ## Comments
 
@@ -52,17 +56,17 @@ fn main() {
 
 ## Tests (required)
 
-- Every `demo()` must have a test so it can be run from IDE without running `main`.
+- Every `demo_<topic>()` must have a test so it can be run from IDE without running `main`.
 - Use this pattern in each example module:
 
 ```rust
 #[cfg(test)]
 mod tests {
-    use super::demo;
+    use super::demo_heap_value;
 
     #[test]
-    fn demo_runs() {
-        demo();
+    fn demo_heap_value_runs() {
+        demo_heap_value();
     }
 }
 ```
@@ -83,7 +87,7 @@ mod tests {
 
 ```bash
 cargo test -p <crate>
-cargo test -p <crate> module::tests::demo_runs -- --nocapture
+cargo test -p <crate> module::tests::demo_<topic>_runs -- --nocapture
 cargo run -p <crate>
 ```
 
