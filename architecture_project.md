@@ -16,7 +16,7 @@ Based on `proxy-https` conventions.
 - Build explicitly by path:
   `docker build -f docker/proxy/Dockerfile -t <image> .`
 
-## Config filesw
+## Config files
 
 - One config per app, mounted `:ro` to `/etc/proxy-https/config.toml`
 - `config.toml` GITIGNORED: holds real runtime values for the deployment
@@ -63,12 +63,50 @@ Based on `proxy-https` conventions.
 
 ## Licenses
 
-- Two files at repo root, both COMMITTED: `LICENSE` and `NOTICE`
-- `LICENSE`: full verbatim Apache License 2.0 text, never edited
-  or trimmed (no project name inside)
-- `NOTICE`: two lines only -- project name, then copyright line:
-  `git-commit-gen` / `Copyright 2026 Vladimir Eliseev`
-- Copyright year = year of first publication; author = full name
+- REQUIRED: every project has both `LICENSE` and `NOTICE` at the repository root, committed to git.
+- A project without both files is incomplete and must not be merged.
+- `LICENSE`: the full Apache License 2.0 text.
+- The license terms are never edited, shortened, or reordered.
+- In the APPENDIX boilerplate, replace the placeholder line with real values: `Copyright <year> <full name>`.
+- Never leave `[yyyy]`, `[name of copyright owner]`, or any other bracket placeholder in `LICENSE`.
+- `NOTICE`: exactly two lines, the project name and the copyright line.
+- Example: `git-commit-gen` on the first line and `Copyright 2026 Vladimir Eliseev` on the second.
+- Copyright year is the year of first publication; author is the full name.
+- Do not put secrets, addresses, or real domains into `LICENSE` or `NOTICE`.
+
+## Application implementations
+
+The infrastructure rules are language-neutral, but the code layout follows the language conventions.
+
+### Go
+
+- `go.mod` and `go.sum` live at the repository root; the `go` directive matches the toolchain.
+- The entry point is `cmd/<app>/main.go`: flags, application build, and `Run`.
+- Service layers live under `internal/`: `application`, `domain`, `ports`, `core`, `adaptors`, `config`, `infra`.
+- Shareable code with no project dependencies lives under `pkg/`.
+- Keep `internal/` and `pkg/`: they are Go conventions and control visibility across modules.
+- Mocks are generated with `mockgen` through `mocks-*` targets in the build file; never write them by hand.
+- Build file: `taskfile.yaml` (preferred) or `Makefile` with `build`, `run`, `test-unit`, `test-integration`, `lint`, `mocks-*`.
+- Config comes from `config.toml` with `env:"..."` overrides; `.env` supplies deployment values.
+- Quality gates: `gofmt -l .` is empty, `golangci-lint run ./...` is clean, unit and integration tests pass.
+
+### Rust
+
+- `Cargo.toml` and `Cargo.lock` live at the repository root; commit the lock file.
+- Layers live directly under `src/`: `adaptors`, `application`, `cmd`, `config`, `core`, `domain`, `infra`, `ports`.
+- Do not use `internal/` or `pkg/` in Rust: those are Go conventions; Rust visibility uses `pub` and `pub(crate)`.
+- `src/lib.rs` declares every layer with `pub mod <layer>;`; `src/main.rs` is a thin entry that calls `cmd::run()`.
+- Keep `src/lib.rs` because `tests/` and `src/bin/*` are separate crates and reuse the code through the crate name.
+- Auxiliary tools live in `src/bin/<name>.rs` and run with `cargo run --bin <name>`.
+- Embed static assets with `include_str!` or `include_bytes!` instead of reading files at runtime.
+- Build file: `Makefile` or `taskfile.yaml` with `build`, `run`, `test`, `lint`, `fmt`, `gen-*`.
+- Quality gates: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` pass.
+
+### Shared
+
+- Both languages use the same layer names and the same dependency direction.
+- Both keep one build file at the root and reuse target names where possible.
+- Both commit `LICENSE`, `NOTICE`, `.env.example`, and an example config.
 
 ## Verification
 

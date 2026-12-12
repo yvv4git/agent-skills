@@ -52,6 +52,7 @@ fn main() {
   - `Result<T, E>` (`Ok`/`Err`), `?`, `map_err`
   - enum variants (unit vs data/payload variants)
   - pattern matching (`match`, `if let`, `while let`, `let ... else`, `matches!`)
+- Do not use guillemets (`« »`) in code comments; use plain ASCII double quotes (`"`) instead.
 - Keep comments short, factual, and placed next to the relevant code.
 
 ## Tests (required)
@@ -94,3 +95,56 @@ cargo run -p <crate>
 ## IDE / workspace note
 
 - For Rust Analyzer / IDE test buttons to discover multiple study crates, keep them in a Cargo workspace (root `Cargo.toml` with workspace members) or open the crate root directly.
+
+## Project architecture
+
+For service code (not `study/` examples), keep the layers directly under `src/`.
+Do not copy the Go layout: `internal/` and `pkg/` are Go conventions, not Rust ones.
+In Rust, visibility is set by `pub` and `pub(crate)`, not by directory names.
+
+```text
+src/lib.rs              crate root: declares the public module tree
+src/main.rs             binary entry: calls `cmd::run()`
+src/cmd                 entry: flags, dependency assembly, application lifecycle
+src/application         use-case orchestration; depends on ports, core, domain
+src/domain              entities, value objects, errors - zero deps
+src/ports               traits (contracts), per component
+src/core                business logic - depends on ports and domain only
+src/adaptors            concrete trait implementations (bank, memory, svg, http)
+src/config              configuration loading from env
+src/infra               infrastructure init (logging, external clients)
+src/bin                 auxiliary binaries (generators, tools)
+```
+
+- Dependencies: `cmd --> adaptors/config/infra/application`, `application --> core/ports/domain`, `adaptors --> ports/domain`.
+- The HTTP adaptor additionally calls `application` to run use-cases; keep that edge one-way.
+- `cmd` is the composition root: it builds concrete adaptors, injects them into `Application` and starts the runtime.
+- Shared dependencies are built once in `cmd` and wrapped in `Arc`; pass `Arc::clone` to threads/tasks, not the data itself.
+- Use `Arc<dyn Port>` when one dependency must be shared across threads/tasks; use `Arc<Mutex<_>>` / `Arc<RwLock<_>>` only when shared state must change.
+- `application` orchestrates use-cases and receives dependencies through a constructor as trait objects.
+- `cmd` is the only place that knows concrete adaptors; `application`, `core` and `domain` see only `ports`.
+- `core` touches infrastructure only through `ports`.
+- `lib.rs` declares every layer with `pub mod <layer>;`; `main.rs` only calls into the library.
+- Keep `lib.rs` because `tests/` and `src/bin/*` are separate crates and import the code through the crate name.
+- Use `pub(crate)` for items shared across layers; use `pub` only for what `src/bin/*` and `tests/*` must reach.
+- Keep the module tree inside each layer flat unless a subtopic really needs a directory (`mod.rs`).
+- If shareable code with no project deps appears, put it in a normal module such as `util`, not in a Go-style `pkg/`.
+
+## Мультиязычность (i18n)
+
+- Строки не хардкодятся в коде и разметке: они лежат в `assets/locales/<lang>.toml` и встраиваются в бинарник.
+- Язык — value object `Locale` в `domain`; «сырых» строк локали в коде не бывает.
+- Перевод — порт `Translator` (`translate`, `dictionary`); реализация — `Catalog` в `adaptors/i18n`.
+- `application` и `core` не знают про переводы: ошибки структурные, текст подставляет HTTP-адаптер.
+- Ключи плоские с точками (`app.title`, `error.session_not_found`), аргументы подставляются как `{name}`.
+- Порядок выбора локали: `?lang=` -> cookie -> `Accept-Language` -> язык по умолчанию; неизвестный код игнорируется.
+- Словарь для фронтенда отдаёт отдельная ручка (`/api/i18n/{lang}`), чтобы не дублировать строки.
+- Новый язык — это новый файл словаря плюс вариант `Locale`; обработчики и `application` не меняются.
+- Для ICU-плюрализации адаптер `Catalog` заменяется на `fluent-templates`, а порт `Translator` сохраняется.
+
+```text
+src/domain/locale.rs         Locale: код языка и разбор Accept-Language
+src/ports/translator.rs      трейт Translator
+src/adaptors/i18n/           Catalog: загрузка словарей и интерполяция
+assets/locales/<lang>.toml   строки интерфейса и ошибок
+```
