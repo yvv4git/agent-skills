@@ -42,6 +42,19 @@ Reference: `study/stage-09-lifetimes/` and `study/stage-10-tests-docs-quality/`.
 - Do not put unrelated concepts into one file; split by concept. Within a concept, use separate
   `demo_<topic>()` functions for cases.
 
+## Motivating a construct (problem -> solution)
+
+- For examples that teach a new construct/type (`Rc`, `Arc`, `Box`, `Option`, `Result`, closures,
+  etc.), show the problem WITHOUT the construct first, then the solution WITH it.
+- Required structure:
+  1. A test/example "without X": what fails, or what is expensive/awkward without the construct.
+  2. A test/example "with X": the same task solved with the construct, and why it is better.
+- Never show the construct "in a vacuum": without the contrast, a reader cannot see why it exists.
+- Prefer showing the contrast in compilable code/tests, not only in comments.
+- Example (`Rc`): first `move`/`clone` shows the data cannot be shared; then `Rc::clone` shows
+  shared ownership of the same data (`Rc::ptr_eq`, `Rc::strong_count`).
+- Reference: `study/stage-11-smart-pointers-concurrency/src/rc_02_shared_ownership.rs`.
+
 ## Comments
 
 - Comments explain the concept being demonstrated, not obvious syntax.
