@@ -79,6 +79,8 @@ pkg/                    public shareable code
 - Config: `.env` via godotenv, TOML via cleanenv;
   env overrides TOML via `env:"..."` tags
 - `config.toml` gitignored; `config.example.toml` committed
+- **Docs of the touched app describe the new behaviour** (config keys, defaults,
+  protocol limits, commands): update its README/config docs in the same change
 
 ### infra and adaptors (STRICT)
 

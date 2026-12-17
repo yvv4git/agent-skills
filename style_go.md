@@ -113,6 +113,9 @@ Full examples/intuition: `style_go.detail.md` (load on demand).
   // internal/adaptors/broker/precrawler.go
   const maxDeleteBatchSize = 10
   ```
+- **STRICT: constant naming.** A private constant starts with `default`, an
+  exported constant starts with `Default`; a constant name MUST NOT start
+  with `_`
 - Timeouts/intervals/limits: STRICTLY from config
   (e.g. `ctx`/section + `_timeout`, `_interval` fields, `time.Duration`);
   NEVER bare literals in calls, like `context.WithTimeout(ctx, 10*time.Second)`
@@ -834,41 +837,6 @@ task or committing: run the following and fix any failures:
 
 Unit and integration tests must pass; no linter issues reported.
 Never finish a task or commit while golangci-lint or tests fail.
-
-## Self-review checklist (before showing the diff)
-
-The rules above are mechanical enough to be checked by reading the diff once,
-top to bottom. A change is not ready until every line below is true - these are
-the findings that actually reach review, in the order they get reported:
-
-- [ ] no function/method over 30 lines, signature and blank lines included
-- [ ] no anonymous function, closure or func-typed field outside
-      `group.Go(func() error {...})`
-- [ ] no `context.Background()`/`context.TODO()` in production code; `ctx` is
-      never a struct field or a constructor argument, only the first parameter
-      of an entry method; cleanup that outlives cancellation is
-      `context.WithoutCancel(ctx)` at the call site; no unused `ctx` parameter
-- [ ] no magic number in production code; every literal is either a config
-      field or a named `const` in the adaptor that owns the protocol limit
-- [ ] no constructor default for an operational value (`if options.X == 0`)
-- [ ] `cmd/`: the command file is a cobra shell + flags + one `run<Command>`
-      handler that constructs an Application (no `ctx` argument),
-      `defer Shutdown()` and calls `Run(cmd.Context())`; no `common.go`, no
-      `app` struct, no wiring, no private helpers
-- [ ] `internal/application`: one Application per command (`GenApplication`,
-      `SetupApplication`), never split into sub-apps/builders; every
-      Application has `Run(ctx)`, `Debug(ctx, ...)`/`Analyse(ctx, ...)` and
-      `Shutdown()`
-- [ ] ≤4-arg signatures and calls on ONE line; 5+ args wrapped one per line
-- [ ] no bare scoping braces, no `else` after a return, no discarded errors
-      (`_, _ =`, `_ = f()` outside exit-time cleanup)
-- [ ] no unused parameter or receiver names (`args` → `_`, `bb` → no name)
-- [ ] every config field of the touched app is present in its TOML with the
-      exact struct tag, in struct order, and in the config test fixture
-- [ ] the docs of the touched app describe the new behaviour (keys, defaults,
-      protocol limits)
-- [ ] `gofmt -l .` empty; `golangci-lint`, `unparam`, `mocks-*` diff,
-      `task tests-unit` all green
 
 ## License
 
