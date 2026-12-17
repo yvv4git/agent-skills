@@ -180,13 +180,16 @@ Full examples/intuition: `style_go.detail.md` (load on demand).
   `type Option = core.Option`, `var WithAddress = core.WithAddress`
 - Optional operational settings are OWNED by the constructor that consumes
   them. Initialize the options struct with named defaults, then apply
-  `...Option`; an option overrides only the field it names. The config package
-  and the composition root must not know those defaults. A post-options
+  `...Option`; an option overrides only the field it names. Constants and
+  default values for entity creation belong to the entity constructor, not to
+  the config package or composition root. The config package and the
+  composition root must not know those defaults. A post-options
   `if options.X == 0` fallback is rejected because it cannot distinguish
   "not set" from a deliberate value and hides the owner (see Values)
 - Required dependencies and required settings stay constructor args. An
   optional setting with no sensible default must be passed explicitly, not
-  guessed
+  guessed. Optional fields are configured through `...Option`; required fields
+  are passed as constructor arguments
 - Group config fields set by options into a dedicated struct
   (`XOptions`); options mutate `entity.options.X`, never a bare
   field on the entity; overrides via options only, not struct args
