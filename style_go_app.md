@@ -265,21 +265,32 @@ pkg/                    public shareable code
 ### Entry point (`cmd/`)
 
 - **`main.go` is a dumb assembler**: root command + `Setup*` factories +
-  signal-aware context + `ExecuteContext`; the only place with `os.Exit`. No
-  config, no logger, no Application bootstrap, no adaptor/usecase wiring, no
-  business logic
+  `Execute`; the only place with `os.Exit`. No config, no logger, no
+  Application bootstrap, no adaptor/usecase wiring, no business logic
   ```go
-  ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-
   rootCommand.PersistentFlags().StringP("config", "c", "config.toml", "Path to config file")
   rootCommand.AddCommand(commands.SetupCommandRun())
 
-  err := rootCommand.ExecuteContext(ctx)
-  stop()
-
-  if err != nil {
+  if err := rootCommand.Execute(); err != nil {
       os.Exit(1)
   }
+  ```
+- **STRICT: a signal-aware context is created at the command entry point from
+  the PARENT context, never from `context.Background()`.** In a cobra command
+  handler use `ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt,
+  syscall.SIGTERM)` and `defer stop()`. Every command derives from
+  `cmd.Context()` (only the root command falls back to
+  `context.Background()`), so Ctrl+C stops ANY command - including one-shot
+  commands - and the cancellation of the calling context is never dropped. A
+  new `context.Background()` / `context.TODO()` inside a command handler or an
+  Application is a defect
+  ```go
+  // WRONG - loses the parent context and its cancellation
+  ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+
+  // OK - derives from the command's parent context
+  ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+  defer stop()
   ```
 - **`Setup*Command()` builds only the cobra shell**: `Use`, `Short`, `Example`,
   `RunE`, flags. Zero logic - it must be readable in one screen
@@ -348,7 +359,8 @@ pkg/                    public shareable code
 - **The `run<Command>` handler has exactly THREE steps** in this order:
   1. parse flags into the typed struct (`flags.parse(cmd)`);
   2. construct the Application from the parsed options (no `ctx` argument);
-  3. `defer app.Shutdown()` and `return app.Run(cmd.Context())`.
+  3. create the signal-aware context from `cmd.Context()`, `defer stop()`,
+     `defer app.Shutdown()` and `return app.Run(ctx)`.
   Phases are separated by a blank line, no `// Phase 1` banners
   ```go
   func runGen(cmd *cobra.Command, _ []string) error {
@@ -372,7 +384,10 @@ pkg/                    public shareable code
       }
       defer app.Shutdown()
 
-      return app.Run(cmd.Context())
+      ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+      defer stop()
+
+      return app.Run(ctx)
   }
   ```
 - **No bootstrap in `cmd/`**: the handler never loads config, creates a
@@ -426,8 +441,9 @@ pkg/                    public shareable code
     convert/validate step and cover the real logic in the Application or `pkg`
     (see the no-tests-in-command-entry-points rule)
 - **One-shot and long-running commands use the SAME pattern**: parse flags,
-  construct the Application, `defer app.Shutdown()`, and call the entry method
-  with `cmd.Context()` (`Run(ctx)`, `Debug(ctx, ...)`, `Analyse(ctx, ...)`).
+  construct the Application, `defer app.Shutdown()`, create the signal-aware
+  context from `cmd.Context()` and call the entry method with it (`Run(ctx)`,
+  `Debug(ctx, ...)`, `Analyse(ctx, ...)`).
   A one-shot command does not reimplement the bootstrap and does not add a
   `newX(app)` helper; the entry method is the single bootstrap, while the
   constructor only loads config and builds the struct.
